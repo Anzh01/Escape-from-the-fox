@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<title>Норокоп</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Норокоп">
+<link rel="apple-touch-icon" href="icon.png">
+<meta name="claude:search" content="Рисованная копалка за кролика. Лиса гонится по прорытым туннелям, а кролик обрушивает на неё камни, взрывает динамит и ест морковь.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Neucha&display=swap">
+<style>
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+html,body{height:100%;margin:0;background:#2e231f;font-family:Neucha,cursive;user-select:none;-webkit-user-select:none}
+svg{display:block;width:100%;height:100%;touch-action:none}
+#snd{z-index:2}#ui{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#2e231f99}
+#ui[hidden],#pz[hidden],#snd[hidden]{display:none}
+.card{background:#efe2c4;color:#2e231f;border:4px solid #2e231f;border-radius:18px 24px 16px 26px;padding:16px;width:min(290px,86vw);max-height:90%;overflow:auto;text-align:center;font-size:20px}
+h1{margin:0 0 6px;font-size:40px}p{margin:6px 0}
+button{font:22px Neucha,cursive;color:#2e231f;background:#fff6df;border:3px solid #2e231f;border-radius:14px 10px 16px 9px;padding:8px;width:100%;margin-top:8px}
+button.main{background:#df6b2d}button:disabled{opacity:.5}
+#pz,#snd{position:fixed;right:10px;bottom:calc(14px + env(safe-area-inset-bottom,0px));width:48px;height:48px;padding:0;border-radius:50%;background:#df6b2d;box-shadow:0 4px 0 #2e231f}
+#pz:active{transform:translateY(3px);box-shadow:0 1px 0 #2e231f}
+#snd{right:auto;left:10px;z-index:2;background:#fff6df;font-size:13px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.grid button{margin:0;font-size:17px;padding:6px}.grid svg{height:72px;width:100%}.grid .lock svg{filter:brightness(.22)}
+.bar{height:8px;border:2px solid #2e231f;border-radius:6px;background:#fff}.bar i{display:block;height:100%;background:#df6b2d}
+text{fill:#2e231f;text-anchor:middle}
+</style>
+<body>
+<svg id="v" viewBox="0 0 336 520" role="img" aria-label="Игра Норокоп"></svg>
+<button id="pz" aria-label="Пауза" hidden><svg viewBox="0 0 48 48"><path d="M15 13q3-2 6 0l-1 22q-3 2-5 0zM28 13q3-2 6 0l-1 22q-3 2-5 0z" fill="#fff6df" stroke="#2e231f" stroke-width="2.5" stroke-linejoin="round"/></svg></button>
+<button id="snd"></button>
+<div id="ui"></div>
+<script>
+const v=document.getElementById('v'),W=7,T=48,INK='#2e231f';
+let rows,R,F,cam,energy,food,max,state,why,best=0,lock=0,fx;
+try{best=+localStorage.getItem('nk-meters')||0}catch(e){}
+let ac,mute=false,note=0;
+try{mute=localStorage.getItem('nk-mute')=='1'}catch(e){}
+function wake(){try{ac??=new(window.AudioContext||window.webkitAudioContext)();if(ac.state!='running')ac.resume()}catch(e){}}
+function tone(f,d=.1,type='triangle',to=f,vol=.12,at=0){if(!ac||mute)return;const o=ac.createOscillator(),g=ac.createGain(),n=ac.currentTime+at;o.type=type;o.frequency.setValueAtTime(f,n);o.frequency.exponentialRampToValueAtTime(to,n+d);g.gain.setValueAtTime(vol,n);g.gain.exponentialRampToValueAtTime(.001,n+d);o.connect(g);g.connect(ac.destination);o.start(n);o.stop(n+d)}
+const SFX={dig:()=>tone(180,.07,'square',70,.07),eat:()=>{tone(520,.08);tone(780,.1,'triangle',780,.12,.07)},rock:()=>tone(110,.1,'square',60,.12),fall:()=>tone(300,.25,'sine',80,.15),boom:()=>{tone(120,.5,'sawtooth',30,.25);tone(70,.6,'square',25,.2)},hit:()=>[660,440,880].forEach((f,i)=>tone(f,.09,'square',f,.08,i*.08)),lose:()=>[392,330,262,196].forEach((f,i)=>tone(f,.22,'triangle',f,.14,i*.17))};
+const TUNE=[262,0,330,392,440,392,330,0,294,0,349,440,392,330,294,0],BASS=[131,98,147,98];
+setInterval(()=>{if(state!='play'||document.hidden)return;const f=TUNE[note%16];if(f)tone(f,.2,'triangle',f,.06);if(note%4==0)tone(BASS[note/4%4|0],.35,'sine',BASS[note/4%4|0],.1);note++},230);
+const SKINS=[['Беляк','#f7efe0',0,''],['Шоколадка','#9a6844',15,''],['Ниндзя','#5b5660',40,'band'],['Шахтёр','#d9d2c6',80,'helm'],['Король','#f3c9c4',150,'crown']];
+let skin=0,total=0;
+let own=[0],ask=-1;
+try{total=+localStorage.getItem('nk-bank')||0;own=JSON.parse(localStorage.getItem('nk-own'))||[0];skin=+localStorage.getItem('nk-skin')||0;if(!own.includes(skin))skin=0}catch(e){}
+const store=(k,n)=>{try{localStorage.setItem(k,n)}catch(e){}};
+const $=id=>document.getElementById(id);
+const btn=(a,t,c='',off='')=>`<button data-a="${a}" class="${c}" ${off}>${t}</button>`;
+function menu(m){
+ $('snd').textContent=mute?'звук выкл':'звук вкл';
+ $('pz').hidden=!!m;$('snd').hidden=m!='pause';$('ui').hidden=!m;if(!m)return;
+ let h='';
+ if(m=='main')h=`<h1>Норокоп</h1><p>Рекорд ${best} м · морковок ${total}</p>`+btn('play','Играть','main')+btn('skins','Скины')+btn('help','Как играть');
+ if(m=='skins')h=`<h1>Магазин</h1><p>Морковок: ${total} морк.</p><div class="grid">`+SKINS.map((k,n)=>{const has=own.includes(n);return `<button data-a="s${n}" class="${n==skin?'main':has?'':'lock'}"><svg viewBox="-32 -34 60 58">${bunny(0,n)}</svg>${k[0]}<br>${n==skin?'надет':has?'надеть':total<k[2]?`${k[2]} морк.`:ask==n?'точно купить?':`купить за ${k[2]}`}</button>`}).join('')+'</div>'+btn('main','Назад');
+ if(m=='help')h='<h1>Как играть</h1><p>Тап слева, по центру, справа: влево, вниз, вправо. Свайпы тоже работают.</p><p>Лиса ползёт по твоим норам. Урони на неё камень или взорви рядом.</p><p>Морковь даёт силы и на неё покупают скины.</p>'+btn('main','Назад','main');
+ if(m=='pause')h='<h1>Пауза</h1>'+btn('resume','Дальше','main')+btn('play','Заново')+btn('main','В меню');
+ if(m=='over')h=`<h1>${why}</h1><p>${score()} м и ${food} морк. · рекорд ${best} м</p><p>Морковок: ${total}</p>`+btn('play','Ещё раз','main')+btn('skins','Скины')+btn('main','В меню');
+ $('ui').innerHTML=`<div class="card">${h}</div>`;
+}
+const LOC=[['Огород','#b9824f','M8 8q10 8 6 18t8 16M14 26l-9 6','#6b4428'],['Рыжая глина','#c76f45','M10 30a6 4 0 1 0 .1 0M30 14a4 3 0 1 0 .1 0','#f0b08a'],['Грибница','#80557a','M12 40V28M4 28q8-16 17 0ZM32 40v-7M27 33q5-10 11 0Z','#f3b6c8'],['Кладбище костей','#c2a36b','M12 32L32 18M9 31l3 5l3-3M29 17l3-3l3 5','#fff3d6'],['Кристаллы','#3f7f7a','M10 38l4-22l8 8l-3 16ZM26 38l8-16l5 8l-4 9Z','#9ff0e0'],['Ледник','#8db8cf','M24 12v24M14 18l20 12M34 18L14 30','#f4fdff'],['Подземное озеро','#3f6699','M4 18q8-8 16 0t16 0M12 34q8-8 16 0t14 0','#a8d4ff'],['Древний город','#77736c','M2 16h44M2 32h44M16 2v14M32 16v16M14 32v14','#3f3c38'],['Лавовые недра','#7d2f2a','M6 8l12 12l-4 10l14 8l4 8M18 20l16-6','#ffab3d'],['Звёздное дно','#27294f','M14 8l3 9l9 3l-9 3l-3 9l-3-9l-9-3l9-3ZM35 30v8M31 34h8','#ffe9a0']];
+const zone=j=>Math.floor(Math.max(0,j-3)/30)%10;
+const hash=(a,b)=>{const n=Math.sin(a*127.1+b*311.7)*43758.5;return n-Math.floor(n)};
+function row(i){while(rows.length<=i){const d=rows.length,k=Math.min(d,120)/120;rows.push([...Array(W)].map(()=>{if(d<3)return null;const r=Math.random(),s=.13+k*.1;return r<.07?{t:'car'}:r<s+.07?{t:'rock',hp:3}:r<s+.09?{t:'tnt'}:{t:'dirt'}}))}return rows[i]}
+function reset(){rows=[];R={x:3,y:2,px:3,py:2,dir:1,fall:0};F={x:0,y:2,px:0,py:2,dir:1,wait:2500,stun:0};cam=-20;energy=100;food=0;max=2;fx=[];F.ang=1.57;state='menu'}
+const score=()=>max-2;
+function end(t){if(state=='over')return;state='over';why=t;SFX.lose();total+=food;store('nk-bank',total);setTimeout(()=>menu('over'),600);best=Math.max(best,score());try{localStorage.setItem('nk-meters',best)}catch(e){}}
+const say=(t,x,y)=>(SFX[{'хрум!':'eat','БАБАХ!':'boom'}[t]]?.(),0)||fx.push({t,x:Math.min(260,Math.max(76,x*T+24)),y:y*T,a:1});
+function hurt(t){SFX.hit();F.stun=4000;food+=2;say(t,F.x,F.y)}
+function boom(a,b){for(let j=b-1;j<=b+1;j++)for(let i=a-1;i<=a+1;i++)if(i>=0&&i<W&&j>2){row(j)[i]=null;if(F.x==i&&F.y==j)hurt('Лису контузило!')}say('БАБАХ!',a,b)}
+function caught(){if(F.stun<=0&&F.x==R.x&&F.y==R.y)end('Лиса тебя сцапала')}
+function act(dx,dy){
+ if(state!='play'&&state!='ready')return;
+ state='play';if(dx)R.dir=dx;
+ const a=R.x+dx,b=R.y+dy;if(a<0||a>=W||b<2)return;
+ const o=row(b)[a];
+ if(dy<0&&!o&&!row(R.y+1)[R.x])return;
+ if(o){
+  if(o.t=='rock'){energy-=4;SFX.rock();if(--o.hp>0)return;row(b)[a]=null;return}
+  if(o.t=='tnt'){boom(a,b);return}
+  if(o.t=='car'){food++;energy=Math.min(100,energy+16);say('хрум!',a,b)}
+  SFX.dig();row(b)[a]=null;energy-=.8;
+ }
+ R.x=a;R.y=b;R.fall=0;max=Math.max(max,b);caught();
+}
+function step(){
+ const key=(x,y)=>y*W+x,near=(x,y)=>[[x,y+1],[x-1,y],[x+1,y],[x,y-1]].filter(([a,b])=>a>=0&&a<W&&b>=2);
+ const seen=new Map([[key(R.x,R.y),null]]),q=[[R.x,R.y]];
+ for(let n=0;n<q.length&&!seen.has(key(F.x,F.y));n++){const[a,b]=q[n];for(const[c,d]of near(a,b))if(!seen.has(key(c,d))&&!row(d)[c]&&d<R.y+12){seen.set(key(c,d),[a,b]);q.push([c,d])}}
+ let to=seen.get(key(F.x,F.y)),dig=false;
+ if(!to){to=near(F.x,F.y).sort((a,b)=>Math.abs(a[0]-R.x)+Math.abs(a[1]-R.y)-Math.abs(b[0]-R.x)-Math.abs(b[1]-R.y))[0];dig=!!row(to[1])[to[0]];row(to[1])[to[0]]=null}
+ F.to=Math.atan2(to[1]-F.y,to[0]-F.x);
+ [F.x,F.y]=to;
+ F.wait=dig?1100:Math.max(230,620-max*4)*(R.y-F.y>7?.5:1);caught();
+}
+function update(dt){
+ lock-=dt;fx=fx.filter(f=>(f.a-=dt/1100)>0);if(state!='play')return;
+ energy-=dt/1000*(3.5+max/45);
+ R.fall+=dt;if(!row(R.y+1)[R.x]&&R.fall>130){R.y++;R.fall=0;max=Math.max(max,R.y);caught()}
+ if(F.stun>0)F.stun-=dt;else if((F.wait-=dt)<=0)step();
+ for(let j=R.y+8;j>=Math.max(0,R.y-12);j--)for(let i=0;i<W;i++){
+  const o=row(j)[i];if(!o||o.t!='rock')continue;
+  const me=R.x==i&&R.y==j+1,fox=F.x==i&&F.y==j+1;
+  if(row(j+1)[i]||((me||fox)&&!o.falling)){o.wait=0;o.falling=false;continue}
+  o.wait=(o.wait||0)+dt;
+  if(o.wait>(o.falling?100:500)){
+   if(me)return end('Придавило камнем');
+   if(fox){row(j)[i]=null;hurt('Прямо по макушке!');continue}
+   if(!o.falling)SFX.fall();row(j+1)[i]=o;row(j)[i]=null;o.falling=true;o.wait=0;
+  }
+ }
+ if(energy<=0)end('Силы кончились');
+}
+function blob(cx,cy,r,a,b,n=9){let p='';for(let i=0;i<n;i++){const g=i/n*6.283,m=r*(.86+hash(a+i,b)*.28);p+=(i?'L':'M')+(cx+Math.cos(g)*m).toFixed(1)+' '+(cy+Math.sin(g)*m).toFixed(1)}return p+'Z'}
+const path=(d,f,s=2.5)=>`<path d="${d}" fill="${f}" stroke="${INK}" stroke-width="${s}" stroke-linejoin="round" stroke-linecap="round"/>`;
+function bunny(t,n=skin){const k=SKINS[n],c=k[1],hat=k[3];
+ let o=path('M-4-8C-14-30-8-32 0-10M2-10C2-34 11-32 7-7',c)+path('M-17 8C-20-4-6-8 2-4C4-13 19-12 19-1C20 6 13 9 9 9L11 17L3 17L1 13L-7 14L-6 18L-16 18L-13 12Z',c)+path('M-17 3q-8-3-6 4q2 5 8 2','#fff')+`<circle cx="11" cy="-3" r="${Math.sin(t/160)>.96?.6:2.4}" fill="${n==2?'#fff':INK}"/><circle cx="19" cy="1" r="2" fill="#d9777c"/>`+path('M16 4l8 1M16 5l7 4','none',1);
+ if(hat=='band')o+=path('M1-8L18-7L18-3L1-4ZM1-6l-10-4M1-5l-9 3','#b9402f',1.8);
+ if(hat=='helm')o+=path('M0-7Q2-18 11-18Q19-17 19-7Z','#e8a93a')+path(blob(17,-12,4,1,2),'#fff6df',1.5);
+ if(hat=='crown'){const hem='M-28 17Q-16 22-6 17Q3 12 7 6',fur=(d,w)=>path(d,'none',w+3)+`<path d="${d}" fill="none" stroke="#fffaf0" stroke-width="${w}" stroke-linecap="round"/>`,dot=a=>a.map(([x,y])=>`<path d="M${x} ${y}l.6 2" stroke="${INK}" stroke-width="1.8" stroke-linecap="round"/>`).join('');
+  o+=path('M7 6C3-3-10-4-17 3C-21 8-23 13-28 17Q-16 22-6 17Q3 12 7 6Z','#b9402f')+path('M-6 2Q-13 8-17 17M1 5Q-3 11-8 15','none',1.2)+fur(hem,4.5)+dot([[-23,17],[-15,18],[-7,16],[0,12]])+fur('M1 3Q6 12 17 7',5.5)+dot([[4,7],[9,8],[14,6]])+path('M1-8L0-19L6-13L10-21L14-13L20-18L18-8Z','#e8a93a',2)}
+ return o}
+function foxy(t,stun){const k=stun?0:Math.sin(t/80)*6,leg=(x,y,d)=>path(`M${x} ${y/2}L${x+d} ${y}`,'none',8)+`<path d="M${x} ${y/2}L${x+d} ${y}" stroke="#cf5a27" stroke-width="4" stroke-linecap="round"/><circle cx="${x+d}" cy="${y}" r="3.5" fill="${INK}"/>`;
+ return leg(7,-17,k)+leg(7,17,-k)+leg(-9,-17,-k)+leg(-9,17,k)
+ +path(`M-13-4C-24-12-36-6-38 ${k}C-32 10-22 9-13 4Z`,'#cf5a27')+path(`M-31-7Q-40-4-38 ${k}Q-35 7-29 7Z`,'#f7efe0',1.5)
+ +path('M-15 0C-15-13 6-13 12-7L12 7C6 13-15 13-15 0Z','#cf5a27')
+ +path('M8-9L7-19L17-10Q25-6 31 0Q25 6 17 10L7 19L8 9Z','#cf5a27')+path('M19-6L31 0L19 6Z','#f7efe0',1.5)+`<circle cx="31" cy="0" r="2.6" fill="${INK}"/>`
+ +(stun?path('M14-7l5 4M19-7l-5 4M14 3l5 4M19 3l-5 4','none',1.6):`<circle cx="18" cy="-5" r="2" fill="${INK}"/><circle cx="18" cy="5" r="2" fill="${INK}"/>`)}
+function draw(t){
+ R.px+=(R.x-R.px)*.35;R.py+=(R.y-R.py)*.35;F.px+=(F.x-F.px)*.2;F.py+=(F.y-F.py)*.2;
+ cam+=(Math.max(-20,(R.py-4.5)*T)-cam)*.12;
+ let o=`<rect width="336" height="520" fill="#efe2c4"/><g transform="translate(0 ${-cam})">`;
+ o+=path('M-5 146Q50 80 120 128Q200 60 341 120V146Z','#9aab68')+path(blob(268,40,22,5,5,14),'#e8a93a');
+ const first=Math.max(3,cam/T|0);
+ for(let j=first;j<first+13;j++){const L=LOC[zone(j)];o+=`<rect y="${j*T-.5}" width="336" height="49" fill="${L[1]}"/>`;for(let i=0;i<W;i++){const h=hash(i,j);o+=h<.42?`<path transform="translate(${i*T} ${j*T})" d="${L[2]}" fill="none" stroke="${L[3]}" stroke-opacity=".75" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`:`<path d="M${i*T+h*36} ${j*T+hash(j,i)*40}q4-3 8 0" fill="none" stroke="${INK}" stroke-opacity=".3" stroke-width="1.5"/>`}
+  if(j>3&&(j-3)%30==0){let d=`M0 ${j*T}`;for(let x=24;x<=336;x+=24)d+=`L${x} ${j*T+(x/24%2?7:-5)}`;o+=path(d,'none',5)}}
+ let holes='';
+ for(let j=first;j<first+13;j++)for(let i=0;i<W;i++)if(!row(j)[i])holes+=blob(i*T+24,j*T+24,31,i,j,11);
+ o+=`<path d="${holes}" fill="#4a352c"/>`+path('M-5 144'+[...Array(15)].map((_,i)=>`L${i*24} ${144+hash(i,1)*5}l4-11l3 10l5-8l2 10`).join(''),'none');
+ for(let j=first;j<first+13;j++)for(let i=0;i<W;i++){
+  const q=row(j)[i],x=i*T+24,y=j*T+24;if(!q)continue;
+  if(q.t=='car')o+=path(`M${x+4} ${y-7}q-10-14-1-13q4 2 2 11q3-16 10-11q2 6-8 13q14-8 12 1q-3 5-13 3`,'#6f8a3c',2)+path(`M${x-2} ${y-9}q14-2 11 9q-7 11-24 18q4-18 13-27M${x-4} ${y+1}l6 3M${x-9} ${y+9}l4 2`,'#df6b2d');
+  if(q.t=='tnt')o+=path(`M${x} ${y-12}q0-12 11-9`,'none')+path(blob(x+13,y-20,5,i,j,8),'#e8a93a',1.5)+path(`M${x-13} ${y-12}l26 1l-1 29l-24-1ZM${x-4} ${y-12}v29M${x+5} ${y-11}v28`,'#b9402f')+path(`M${x-13} ${y-3}h26v10h-26Z`,'#efe2c4',1.5);
+  if(q.t=='rock'){const s=q.wait&&!q.falling?Math.sin(t/25)*3:0;o+=path(blob(x+s,y,22,i*3,7,9),'#a39b8e',3)+path(`M${x+s+3} ${y+13}l10-10M${x+s-4} ${y+14}l15-15M${x+s-13} ${y-6}q6-9 15-9`,'none',1.5);if(q.hp<3)o+=path(`M${x} ${y-19}l-5 13l9 7${q.hp<2?'l-7 17l9-17l11 5':''}`,'none')}
+ }
+ const d=F.to??1.57;F.ang+=Math.atan2(Math.sin(d-F.ang),Math.cos(d-F.ang))*.22;
+ o+=`<g transform="translate(${R.px*T+24} ${R.py*T+27}) scale(${R.dir} 1)">${bunny(t)}</g><g transform="translate(${F.px*T+24} ${F.py*T+24}) rotate(${F.ang*57.3}) scale(.92)">${foxy(t,F.stun>0)}</g>`;
+ if(F.stun>0)o+=`<text x="${F.px*T+24}" y="${F.py*T+2}" font-size="22" style="fill:#f7efe0">* * *</text>`;
+ fx.forEach(f=>o+=`<text x="${f.x}" y="${f.y-(1-f.a)*30}" font-size="24" style="fill:#fff6df;stroke:${INK};stroke-width:4;paint-order:stroke" opacity="${f.a}">${f.t}</text>`);
+ o+='</g>';
+ o+=path('M10 12L326 9L328 48L9 50Z','#efe2c4')+path(`M22 24H${22+Math.max(.1,energy)*1.4}`,'none',11)+`<path d="M22 24h${Math.max(.1,energy)*1.4}" stroke="${energy<30?'#b9402f':'#df6b2d'}" stroke-width="7" stroke-linecap="round"/><text x="84" y="43" font-size="15">${LOC[zone(R.y)][0]}</text><text x="244" y="38" font-size="23" style="text-anchor:end" ${String(score()).length>4?'textLength="68" lengthAdjust="spacingAndGlyphs"':''}>${score()} м</text><g transform="translate(-10 0)"><path d="M266 24q9-5 10 3q-5 9-18 14q2-11 8-17Z" fill="#df6b2d" stroke="${INK}" stroke-width="2"/><path d="M272 23l2-8M275 25l8-5" stroke="#6f8a3c" stroke-width="3" stroke-linecap="round"/></g><text x="278" y="38" font-size="23" style="text-anchor:start" ${String(food).length>4?'textLength="44" lengthAdjust="spacingAndGlyphs"':''}>${food}</text>`;
+ if(F.py*T-cam<0&&state=='play')o+=path(`M${F.px*T+16} 66l8-10l8 10Z`,'#cf5a27');
+ v.innerHTML=o;
+}
+let px,py,down=false;
+v.onpointerdown=e=>{down=true;px=e.clientX;py=e.clientY;v.setPointerCapture(e.pointerId)};
+v.onpointerup=e=>{if(!down)return;down=false;const a=e.clientX-px,b=e.clientY-py;if(Math.max(Math.abs(a),Math.abs(b))<20){const z=e.clientX/innerWidth;if(z<1/3)act(-1,0);else if(z>2/3)act(1,0);else act(0,1)}else if(Math.abs(a)>Math.abs(b))act(Math.sign(a),0);else act(0,Math.sign(b))};
+v.onpointercancel=()=>down=false;
+addEventListener('keydown',e=>{const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(d){e.preventDefault();act(...d)}});
+let last=0;
+function loop(t){update(document.hidden?0:Math.min(t-last,50));last=t;draw(t);requestAnimationFrame(loop)}
+addEventListener('pointerdown',wake,true);addEventListener('pointerup',wake,true);addEventListener('keydown',wake,true);
+$('snd').onclick=()=>{mute=!mute;store('nk-mute',mute?1:0);$('snd').textContent=mute?'звук выкл':'звук вкл'};
+$('ui').onclick=e=>{const a=e.target.closest('button')?.dataset.a;if(!a)return;
+ if(a=='play'){reset();state='ready';menu()}
+ else if(a=='resume'){state='play';menu()}
+ else if(a[0]=='s'&&a!='skins'){const n=+a[1],p=SKINS[n][2];
+  if(own.includes(n))skin=n;else if(total>=p){if(ask==n){total-=p;own.push(n);skin=n;ask=-1;SFX.eat();store('nk-bank',total);store('nk-own',JSON.stringify(own))}else ask=n}
+  store('nk-skin',skin);menu('skins')}
+ else{if(a=='main')reset();menu(a)}};
+$('pz').onclick=()=>{if(state=='play'||state=='ready'){state='pause';menu('pause')}};
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&state=='play')$('pz').onclick()});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+reset();menu('main');requestAnimationFrame(loop);
+</script>
+</body>
+</html>
